@@ -1,0 +1,115 @@
+name: CI Quality Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-typecheck-security:
+    name: Lint, Typecheck & Security
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Ruff lint & format check
+        run: |
+          uv run ruff check app mcp_server tests
+          uv run ruff format --check app mcp_server tests
+
+      - name: Mypy static typecheck
+        run: uv run mypy app mcp_server
+
+      - name: Bandit static security scan
+        run: uv run bandit -r app mcp_server -ll
+
+  test:
+    name: Unit, Integration & Deterministic Eval Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Run pytest with coverage
+        run: |
+          uv run pytest -v -m "not live" \
+            --cov=app --cov=mcp_server \
+            --cov-report=term-missing \
+            --cov-report=xml \
+            --cov-fail-under=75
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-xml
+          path: coverage.xml
+
+  terraform-validate:
+    name: Terraform Format & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive deployment/terraform
+
+      - name: Validate single-project module
+        working-directory: deployment/terraform/single-project
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate cicd module
+        working-directory: deployment/terraform/cicd
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+  docker-build:
+    name: Container Build Smoke Check
+    runs-on: ubuntu-latest
+    needs: [lint-typecheck-security, test]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build production Docker image
+        run: |
+          docker build \
+            --build-arg COMMIT_SHA=${{ github.sha }} \
+            -t greenroute-agent:${{ github.sha }} \
+            .

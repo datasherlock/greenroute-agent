@@ -1,0 +1,6 @@
+# Copy to `terraform.tfvars` (gitignored) and replace with your own GCP project ID.
+project_id         = "your-gcp-project-id"
+project_name       = "greenroute-agent"
+region             = "us-central1"
+min_instance_count = 0
+max_instance_count = 5

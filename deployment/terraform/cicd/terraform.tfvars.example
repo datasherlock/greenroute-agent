@@ -1,0 +1,8 @@
+# Copy to `terraform.tfvars` (gitignored) and replace with your own projects and GitHub repo.
+project_name           = "greenroute-agent"
+region                 = "us-central1"
+cicd_runner_project_id = "your-cicd-project-id"
+staging_project_id     = "your-staging-project-id"
+prod_project_id        = "your-prod-project-id"
+repository_owner       = "your-github-username"
+repository_name        = "greenroute-agent"

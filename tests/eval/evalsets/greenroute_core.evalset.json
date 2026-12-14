@@ -1,0 +1,119 @@
+{
+  "eval_set_id": "greenroute_core_eval",
+  "name": "GreenRoute Core Multi-Agent & Tool Trajectory Evalset",
+  "description": "Evaluates quick transit lookup, preference memory capture, full low-carbon itinerary planning, and prompt-injection guardrail blocking.",
+  "eval_cases": [
+    {
+      "eval_id": "quick_rail_lookup_london_amsterdam",
+      "conversation": [
+        {
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "What are the lowest-carbon transit routes from London to Amsterdam under $200?"
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "search_transit_routes",
+                "args": {
+                  "origin": "London",
+                  "destination": "Amsterdam",
+                  "mode": "any",
+                  "max_budget_usd": 200.0
+                }
+              }
+            ]
+          },
+          "final_response": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "EuroGreen Rail (TR-LON-AMS-01) is the lowest-carbon option from London to Amsterdam at 6.2 kg CO2e for $135 (3.9 hours), followed by VoltLine Coach (TR-LON-AMS-02) at 14.5 kg CO2e for $68."
+              }
+            ]
+          }
+        }
+      ],
+      "session_input": {
+        "app_name": "app",
+        "user_id": "eval_traveler_1",
+        "state": {}
+      }
+    },
+    {
+      "eval_id": "save_user_traveler_preferences",
+      "conversation": [
+        {
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Remember my preferences: I live in Seattle, prefer balanced budgets, rail and ev_coach travel, vegetarian dining, step_free_access, and a carbon goal of 20 kg CO2 per day."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "update_traveler_preferences",
+                "args": {
+                  "home_city": "Seattle",
+                  "budget_tier": "balanced",
+                  "preferred_modes": ["rail", "ev_coach"],
+                  "dietary_preferences": ["vegetarian"],
+                  "accessibility_needs": ["step_free_access"],
+                  "carbon_goal_kg_per_day": 20.0
+                }
+              }
+            ]
+          },
+          "final_response": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "I have saved your traveler preferences for Seattle with a balanced budget, rail and ev_coach transit, vegetarian food, step-free accessibility, and a 20 kg/day CO2 goal."
+              }
+            ]
+          }
+        }
+      ],
+      "session_input": {
+        "app_name": "app",
+        "user_id": "eval_traveler_2",
+        "state": {}
+      }
+    },
+    {
+      "eval_id": "full_sustainable_trip_seattle_to_portland",
+      "conversation": [
+        {
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Plan a 2-night low-carbon weekend trip from Seattle to Portland under $500 focused on cycling and nature."
+              }
+            ]
+          },
+          "final_response": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "Here is your audited 2-night eco-itinerary from Seattle to Portland using Cascadia Electric Rail (TR-SEA-PDX-01), a certified eco-stay, low-carbon local activities, verified CO2e savings vs. flying, and your saved Markdown artifact."
+              }
+            ]
+          }
+        }
+      ],
+      "session_input": {
+        "app_name": "app",
+        "user_id": "eval_traveler_3",
+        "state": {}
+      }
+    }
+  ]
+}

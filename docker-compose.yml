@@ -1,0 +1,29 @@
+services:
+  greenroute-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: "8080"
+      LOG_FORMAT: "json"
+      OTEL_SERVICE_NAME: "greenroute-agent"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
+      GREENROUTE_SESSION_BACKEND: "sqlite"
+      GREENROUTE_SQLITE_SESSION_URL: "sqlite+aiosqlite:////tmp/greenroute_sessions.db"
+    depends_on:
+      - jaeger
+    restart: unless-stopped
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.64.0
+    ports:
+      - "16686:16686" # Jaeger Trace UI -> http://localhost:16686
+      - "4318:4318"   # OTLP HTTP receiver
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    restart: unless-stopped

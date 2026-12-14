@@ -1,0 +1,67 @@
+name: Agent Evaluation Suite
+
+on:
+  workflow_dispatch:
+    inputs:
+      evalset:
+        description: "Evalset file under tests/eval/evalsets/"
+        required: false
+        default: "greenroute_core.evalset.json"
+  schedule:
+    - cron: "0 6 * * 1" # Weekly Monday 06:00 UTC regression check
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  adk-eval:
+    name: Run ADK Trajectory & Rubric Evaluations
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies (with eval extras)
+        run: uv sync --dev --extra eval
+
+      - name: Authenticate to Google Cloud via WIF (when Vertex AI configured)
+        if: ${{ vars.GCP_PROJECT_NUMBER != '' && secrets.WIF_POOL_ID != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: "projects/${{ vars.GCP_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/${{ secrets.WIF_POOL_ID }}/providers/${{ secrets.WIF_PROVIDER_ID }}"
+          service_account: "${{ secrets.GCP_SERVICE_ACCOUNT }}"
+          create_credentials_file: true
+          project_id: ${{ vars.STAGING_PROJECT_ID }}
+
+      - name: Run offline deterministic evaluator verification
+        run: uv run pytest -v tests/eval/test_deterministic_evaluators.py
+
+      - name: Run ADK LLM evaluation suite
+        if: ${{ secrets.GEMINI_API_KEY != '' || vars.STAGING_PROJECT_ID != '' }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_GENAI_USE_VERTEXAI: ${{ vars.STAGING_PROJECT_ID != '' && 'TRUE' || 'FALSE' }}
+          GOOGLE_CLOUD_PROJECT: ${{ vars.STAGING_PROJECT_ID }}
+          GOOGLE_CLOUD_LOCATION: ${{ vars.REGION || 'global' }}
+        run: |
+          mkdir -p artifacts/eval_reports
+          uv run adk eval app "tests/eval/evalsets/${{ inputs.evalset || 'greenroute_core.evalset.json' }}" \
+            --config_file_path=tests/eval/test_config.json \
+            --print_detailed_results | tee artifacts/eval_reports/adk_eval_output.txt
+
+      - name: Upload evaluation artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-reports
+          path: artifacts/eval_reports/
+          if-no-files-found: ignore

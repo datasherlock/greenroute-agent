@@ -1,0 +1,134 @@
+name: Continuous Deployment (Staging -> Production)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "mcp_server/**"
+      - "Dockerfile"
+      - "pyproject.toml"
+      - "deployment/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy-staging:
+    name: Build, Deploy to Staging & Smoke/Load Test
+    if: ${{ vars.STAGING_PROJECT_ID != '' && vars.CICD_PROJECT_ID != '' }}
+    runs-on: ubuntu-latest
+    outputs:
+      image_uri: ${{ steps.build.outputs.image_uri }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Keyless WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: "projects/${{ vars.GCP_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/${{ secrets.WIF_POOL_ID }}/providers/${{ secrets.WIF_PROVIDER_ID }}"
+          service_account: "${{ secrets.GCP_SERVICE_ACCOUNT }}"
+          project_id: ${{ vars.CICD_PROJECT_ID }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${{ vars.REGION }}-docker.pkg.dev" --quiet
+
+      - name: Build and push immutable container image
+        id: build
+        run: |
+          IMAGE_URI="${{ vars.REGION }}-docker.pkg.dev/${{ vars.CICD_PROJECT_ID }}/${{ vars.ARTIFACT_REGISTRY_REPO_NAME }}/${{ vars.CONTAINER_NAME }}:${{ github.sha }}"
+          docker build \
+            --build-arg COMMIT_SHA="${{ github.sha }}" \
+            --build-arg AGENT_VERSION="1.0.0-${GITHUB_SHA::7}" \
+            -t "${IMAGE_URI}" \
+            .
+          docker push "${IMAGE_URI}"
+          echo "image_uri=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy to Staging Cloud Run
+        run: |
+          gcloud run deploy "${{ vars.CONTAINER_NAME }}" \
+            --project "${{ vars.STAGING_PROJECT_ID }}" \
+            --region "${{ vars.REGION }}" \
+            --image "${{ steps.build.outputs.image_uri }}" \
+            --service-account "${{ vars.APP_SA_EMAIL_STAGING }}" \
+            --no-allow-unauthenticated \
+            --update-env-vars "COMMIT_SHA=${{ github.sha }},OTEL_TO_CLOUD=true,GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${{ vars.STAGING_PROJECT_ID }},GOOGLE_CLOUD_LOCATION=global"
+
+      - name: Smoke test staging endpoints
+        run: |
+          STAGING_URL=$(gcloud run services describe "${{ vars.CONTAINER_NAME }}" \
+            --project "${{ vars.STAGING_PROJECT_ID }}" \
+            --region "${{ vars.REGION }}" \
+            --format="value(status.url)")
+          ID_TOKEN=$(gcloud auth print-identity-token --audiences="${STAGING_URL}")
+          curl -fsS -H "Authorization: Bearer ${ID_TOKEN}" "${STAGING_URL}/healthz"
+          curl -fsS -H "Authorization: Bearer ${ID_TOKEN}" "${STAGING_URL}/readyz"
+          curl -fsS -H "Authorization: Bearer ${ID_TOKEN}" "${STAGING_URL}/.well-known/agent.json"
+
+      - name: Run staging Locust load test
+        run: |
+          STAGING_URL=$(gcloud run services describe "${{ vars.CONTAINER_NAME }}" \
+            --project "${{ vars.STAGING_PROJECT_ID }}" \
+            --region "${{ vars.REGION }}" \
+            --format="value(status.url)")
+          export _ID_TOKEN=$(gcloud auth print-identity-token --audiences="${STAGING_URL}")
+          mkdir -p tests/load_test/.results
+          uvx locust==2.31.1 \
+            -f tests/load_test/load_test.py \
+            --headless \
+            -H "${STAGING_URL}" \
+            -t 30s -u 5 -r 1 \
+            --csv=tests/load_test/.results/staging \
+            --html=tests/load_test/.results/report.html
+
+      - name: Upload staging load test report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staging-load-test-report
+          path: tests/load_test/.results/
+
+  deploy-production:
+    name: Promote Immutable Image to Production (Manual Gate)
+    needs: deploy-staging
+    if: ${{ vars.PROD_PROJECT_ID != '' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    concurrency: production
+    steps:
+      - name: Authenticate to Google Cloud (Keyless WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: "projects/${{ vars.GCP_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/${{ secrets.WIF_POOL_ID }}/providers/${{ secrets.WIF_PROVIDER_ID }}"
+          service_account: "${{ secrets.GCP_SERVICE_ACCOUNT }}"
+          project_id: ${{ vars.CICD_PROJECT_ID }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Promote verified image to Production Cloud Run
+        run: |
+          gcloud run deploy "${{ vars.CONTAINER_NAME }}" \
+            --project "${{ vars.PROD_PROJECT_ID }}" \
+            --region "${{ vars.REGION }}" \
+            --image "${{ needs.deploy-staging.outputs.image_uri }}" \
+            --service-account "${{ vars.APP_SA_EMAIL_PROD }}" \
+            --no-allow-unauthenticated \
+            --update-env-vars "COMMIT_SHA=${{ github.sha }},OTEL_TO_CLOUD=true,GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${{ vars.PROD_PROJECT_ID }},GOOGLE_CLOUD_LOCATION=global"
+
+      - name: Verify production health probe
+        run: |
+          PROD_URL=$(gcloud run services describe "${{ vars.CONTAINER_NAME }}" \
+            --project "${{ vars.PROD_PROJECT_ID }}" \
+            --region "${{ vars.REGION }}" \
+            --format="value(status.url)")
+          ID_TOKEN=$(gcloud auth print-identity-token --audiences="${PROD_URL}")
+          curl -fsS -H "Authorization: Bearer ${ID_TOKEN}" "${PROD_URL}/healthz"
